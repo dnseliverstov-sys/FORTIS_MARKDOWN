@@ -78,6 +78,61 @@ test('read-only opening and mode changes preserve bytes across two clean restart
   expect(fs.readFileSync(path.join(root, 'unchanged.md'), 'utf8')).toBe(markdown);
 });
 
+test('inline HTML renders in visual mode and survives editing, saving and mode changes', async ({}, info) => {
+  const markdown = '# Batch comparison report\n\n## Request <font color="red">/api/v1/strategies/compare/batch</font>\n\nText <span style="color:blue">blue</span>, <font color="red">outer <span style="color:green">**inner**</span> outer</font>.\n\n`<font color="red">literal</font>`\n\nSafe <span onclick="window.__unsafeHtml=true" style="color:purple;position:fixed;background:url(https://bad)">formatting</span>.\n';
+  await openFile('inline-html.md', markdown);
+  const visual = page.locator('.editor-pane:not([hidden]) .ProseMirror');
+  const heading = visual.locator('h2');
+  const endpoint = heading.locator('span[data-fortis-inline-html]');
+  const file = path.join(root, 'inline-html.md');
+  await expect(heading).toHaveText('Request /api/v1/strategies/compare/batch');
+  await expect(endpoint).toHaveCSS('color', 'rgb(255, 0, 0)');
+  await expect(visual.locator('span[data-fortis-inline-html]', {hasText: /^blue$/})).toHaveCSS('color', 'rgb(0, 0, 255)');
+  await expect(visual.locator('strong span[data-fortis-inline-html]', {hasText: 'inner'})).toHaveCSS('color', 'rgb(0, 128, 0)');
+  await expect(visual.locator('code')).toHaveText('<font color="red">literal</font>');
+  expect(await visual.locator('[onclick],[style*="position"],[style*="url("]').count()).toBe(0);
+
+  for (const mode of ['Разметка', 'Рядом', 'Визуально']) {
+    await page.getByRole('button', {name: mode, exact: true}).click();
+    if (mode === 'Рядом') {
+      const preview = page.locator('.editor-pane:not([hidden]) .fortis-preview');
+      await expect(preview.locator('h2 font')).toHaveCSS('color', 'rgb(255, 0, 0)');
+      await expect(preview.locator('span', {hasText: /^blue$/})).toHaveCSS('color', 'rgb(0, 0, 255)');
+    }
+  }
+  await expect(endpoint).toHaveCSS('color', 'rgb(255, 0, 0)');
+  await page.locator('.actionbar').getByRole('button', {name: 'Сохранить', exact: true}).click();
+  expect(fs.readFileSync(file, 'utf8')).toBe(markdown);
+
+  await endpoint.evaluate((element) => {
+    (element.closest('.ProseMirror') as HTMLElement).focus();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    range.collapse(false);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await page.keyboard.insertText('/edited');
+  await expect(endpoint).toHaveText('/api/v1/strategies/compare/batch/edited');
+  await expect(endpoint).toHaveCSS('color', 'rgb(255, 0, 0)');
+  await page.screenshot({path: info.outputPath('visual-inline-html.png')});
+  await page.getByRole('button', {name: 'Рядом', exact: true}).click();
+  await expect(page.locator('.editor-pane:not([hidden]) .fortis-preview h2 font')).toHaveText('/api/v1/strategies/compare/batch/edited');
+  await page.locator('.actionbar').getByRole('button', {name: 'Сохранить', exact: true}).click();
+  const saved = fs.readFileSync(file, 'utf8');
+  expect(saved).toContain('<font color="red">/api/v1/strategies/compare/batch/edited</font>');
+  expect(saved).toContain('<span style="color:blue">blue</span>');
+  await page.getByRole('button', {name: 'Визуально', exact: true}).click();
+  await closeNormally();
+  await launch();
+  await page.getByRole('button', {name: 'Визуально', exact: true}).click();
+  const restored = page.locator('.editor-pane:not([hidden]) .ProseMirror h2 span[data-fortis-inline-html]');
+  await expect(restored).toHaveText('/api/v1/strategies/compare/batch/edited');
+  await expect(restored).toHaveCSS('color', 'rgb(255, 0, 0)');
+  await expect(page.locator('.editor-pane:not([hidden]) .ProseMirror strong span[data-fortis-inline-html]', {hasText: 'inner'})).toHaveCSS('color', 'rgb(0, 128, 0)');
+});
+
 test('declining real crash recovery rolls back a saved document and stays declined', async () => {
   await openFile('saved.md', '# Сохранено\n');
   await page.locator('.editor-pane:not([hidden]) .ProseMirror').click();
@@ -158,6 +213,63 @@ test('theme, panel toggles and table borders work in wide and narrow windows', a
   await expect(page.locator('.document-panel')).toBeVisible();
 });
 
+test('workspace tree resizes with the mouse and remembers its width after hiding and restart', async () => {
+  fs.writeFileSync(path.join(root, 'Документация рабочего пространства.md'), '# Документация\n');
+  await page.locator('.actionbar').getByRole('button', {name: 'Открыть папку', exact: true}).click();
+  await expect(page.locator('.workspace-tree')).toContainText('Документация рабочего пространства.md');
+  const handle = page.getByRole('separator', {name: 'Ширина рабочего пространства'});
+  const paneWidth = () => page.locator('.left-pane').evaluate((node) => Math.round(node.getBoundingClientRect().width));
+  const bounds = await handle.boundingBox();
+  if (!bounds) throw new Error('Workspace resize handle is missing');
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  const initialWidth = await paneWidth();
+
+  await page.mouse.move(x, y);
+  expect(await handle.evaluate((node) => getComputedStyle(node).cursor)).toBe('col-resize');
+  await page.mouse.down();
+  await expect(handle).toHaveAttribute('data-resizing', 'true');
+  await page.mouse.move(x + 120, y, {steps: 8});
+  await expect.poll(paneWidth).toBe(initialWidth + 120);
+  await page.mouse.move(x - 40, y, {steps: 8});
+  await expect.poll(paneWidth).toBe(initialWidth - 40);
+  await page.mouse.move(900, y, {steps: 8});
+  await expect.poll(paneWidth).toBe(480);
+  await page.mouse.move(20, y, {steps: 8});
+  await expect.poll(paneWidth).toBe(190);
+  await page.mouse.up();
+  await expect(handle).toHaveAttribute('data-resizing', 'false');
+  await page.mouse.move(700, y);
+  expect(await paneWidth()).toBe(190);
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('');
+
+  await handle.focus();
+  await handle.press('ArrowRight');
+  await expect.poll(paneWidth).toBe(200);
+  await handle.press('End');
+  await expect.poll(paneWidth).toBe(480);
+  await handle.press('Home');
+  await expect.poll(paneWidth).toBe(190);
+  const narrowBounds = await handle.boundingBox();
+  if (!narrowBounds) throw new Error('Workspace resize handle is missing');
+  await page.mouse.move(narrowBounds.x + narrowBounds.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(narrowBounds.x + narrowBounds.width / 2 + 170, y, {steps: 8});
+  await page.mouse.up();
+  await expect.poll(paneWidth).toBe(360);
+
+  const toggle = page.locator('.top-actions').getByRole('button', {name: 'Дерево рабочего пространства', exact: true});
+  await toggle.click();
+  await expect(handle).toHaveCount(0);
+  await toggle.click();
+  await expect.poll(paneWidth).toBe(360);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('fortis.session') || '{}').settings?.treeWidth)).toBe(360);
+  await expect(page.locator('.file-tab.active')).not.toContainText('●');
+  await closeNormally();
+  await launch();
+  await expect.poll(paneWidth).toBe(360);
+});
+
 test('native find highlights, navigates, replaces and undoes in each editor mode', async () => {
   await openFile('find.md', '# Поиск\n\nalpha beta alpha\n');
   for (const mode of ['Визуально', 'Разметка', 'Рядом']) {
@@ -191,6 +303,65 @@ test('native find highlights, navigates, replaces and undoes in each editor mode
   await page.keyboard.press('Escape');
   await page.locator('.actionbar').getByRole('button', {name: 'Отменить', exact: true}).click();
   await expect(page.locator('.editor-pane:not([hidden]) .ProseMirror')).toContainText('alpha beta alpha');
+});
+
+test('split scrolling follows either pane after mode switches, tab changes and preview updates', async () => {
+  const markdown = Array.from({length: 40}, (_, index) => `## Раздел ${index + 1}\n\n${'Текст длинного абзаца для проверки прокрутки. '.repeat(7)}\n\n\`\`\`json\n${JSON.stringify({index, values: Array.from({length: 18}, (_, i) => `Значение ${i}`)})}\n\`\`\`\n\n| Поле | Значение |\n| --- | --- |\n| Номер | ${index} |\n\n`).join('');
+  await openFile('scroll-sync.md', markdown);
+  await page.getByRole('button', {name: 'Разметка', exact: true}).click();
+  await page.getByRole('button', {name: 'Рядом', exact: true}).click();
+  const source = () => page.locator('.editor-pane:not([hidden]) .cm-scroller');
+  const preview = () => page.locator('.editor-pane:not([hidden]) .fortis-preview');
+  const scrollState = () => page.locator('.editor-pane:not([hidden])').evaluate((root) => {
+    const position = (selector: string) => {
+      const element = root.querySelector<HTMLElement>(selector)!;
+      return {top: element.scrollTop, ratio: element.scrollTop / Math.max(1, element.scrollHeight - element.clientHeight)};
+    };
+    return {source: position('.cm-scroller'), preview: position('.fortis-preview')};
+  });
+  const expectAligned = () => expect.poll(async () => {
+    const state = await scrollState();
+    return Math.abs(state.source.ratio - state.preview.ratio);
+  }, {timeout: 5000}).toBeLessThan(0.003);
+  const wheel = async (side: 'source' | 'preview', delta: number) => {
+    const before = (await scrollState())[side].top;
+    const bounds = await (side === 'source' ? source() : preview()).boundingBox();
+    if (!bounds) throw new Error('Missing split scroller');
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.mouse.wheel(0, delta);
+    await expect.poll(async () => Math.abs((await scrollState())[side].top - before)).toBeGreaterThan(20);
+    await expectAligned();
+  };
+
+  await expect(preview().locator('h2')).toHaveCount(40);
+  await wheel('source', 700);
+  await wheel('preview', 900);
+  await wheel('source', -300);
+  await wheel('preview', -250);
+
+  for (const mode of ['Визуально', 'Разметка']) {
+    await page.getByRole('button', {name: mode, exact: true}).click();
+    await page.getByRole('button', {name: 'Рядом', exact: true}).click();
+    await expect(preview().locator('h2')).toHaveCount(40);
+    await wheel('source', 500);
+    await wheel('preview', 500);
+  }
+  await openFile('other-scroll.md', markdown.replaceAll('Раздел', 'Другая глава'));
+  await expect(preview().locator('h2')).toHaveCount(40);
+  await wheel('preview', 600);
+  await page.locator('.file-tab', {hasText: 'scroll-sync.md'}).click();
+  await wheel('source', 600);
+
+  await page.locator('.editor-pane:not([hidden]) .cm-content').focus();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.insertText('\n\n## Новый раздел\n\nДобавленный текст.\n');
+  await expect(preview().locator('h2')).toHaveCount(41);
+  await expectAligned();
+  await wheel('preview', -800);
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(1000, 700));
+  await expectAligned();
+  await wheel('source', -500);
+  await wheel('preview', 500);
 });
 
 test('outline reveals repeated headings, Setext and explicit anchors in all modes', async () => {

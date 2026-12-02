@@ -8,6 +8,7 @@ import type {AssetResolver, MarkdownAnalysis, MarkdownHeading, MarkdownLink} fro
 import {ALERT_TYPES, PORTABLE_MARKDOWN_POLICY} from './policy';
 import {SELF_CONTAINED_KATEX_CSS} from './katexExport';
 import {headingLines} from './navigation';
+import {INLINE_FORMAT_TAGS, safeInlineStyle} from './inlineHtml';
 
 const ALERTS = new Set<string>(ALERT_TYPES);
 
@@ -111,6 +112,10 @@ function prepareHtmlForSanitizing(html: string, rendered: boolean, preserveMerma
       const generatedRuntime = rendered && Boolean(element.closest('.katex,.fortis-mermaid-ready'));
       if (tableStyle) {
         const clean = safeTableStyle(element.getAttribute('style') || '');
+        if (clean) element.setAttribute('style', clean);
+        else element.removeAttribute('style');
+      } else if (!generatedRuntime && INLINE_FORMAT_TAGS.has(element.tagName.toLowerCase())) {
+        const clean = safeInlineStyle(element.getAttribute('style') || '');
         if (clean) element.setAttribute('style', clean);
         else element.removeAttribute('style');
       } else if (!generatedRuntime || /(?:url\s*\(|expression\s*\(|@import|javascript:)/iu.test(element.getAttribute('style') || '')) {

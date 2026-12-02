@@ -3,6 +3,7 @@ import {Button, Icon, SegmentedRadioGroup, TextInput, ThemeProvider} from '@grav
 import {File, FolderOpen, LayoutSideContent, LayoutSideContentRight, Palette} from '@gravity-ui/icons';
 import {EditorPane} from './components/EditorPane';
 import {WorkspaceTree} from './components/WorkspaceTree';
+import {WorkspaceResizeHandle} from './components/WorkspaceResizeHandle';
 import {DocumentPanel} from './components/DocumentPanel';
 import {Modal} from './components/Modal';
 import {TableLab} from './components/TableLab';
@@ -892,8 +893,9 @@ export default function App() {
       </div> : null}
 
       <main className="workspace">
-        <div className="left-pane" hidden={!session.settings.treeVisible} style={{width: session.settings.treeWidth}}><WorkspaceTree root={workspace} onClose={() => void commandRegistry.execute('tree')} onOpen={(node) => void openWorkspaceNode(node)} />
+        <div id="workspace-tree-pane" className="left-pane" hidden={!session.settings.treeVisible} style={{width: session.settings.treeWidth}}><WorkspaceTree root={workspace} onClose={() => void commandRegistry.execute('tree')} onOpen={(node) => void openWorkspaceNode(node)} />
           {workspaceHits.length ? <div className="workspace-hits"><div className="panel-title">РЕЗУЛЬТАТЫ</div>{workspaceHits.map((hit, index) => <button key={`${hit.node.key}-${hit.line}-${index}`} onClick={() => void openWorkspaceNode(hit.node, hit.line)}><strong>{hit.node.name}:{hit.line + 1}</strong><span>{hit.text}</span></button>)}</div> : null}
+          {session.settings.treeVisible ? <WorkspaceResizeHandle width={session.settings.treeWidth} onChange={(treeWidth) => setSession((current) => ({...current, settings: {...current.settings, treeWidth}}))} /> : null}
         </div>
         <section className="editor-area">
           {session.tabs.map((tab) => <EditorPane

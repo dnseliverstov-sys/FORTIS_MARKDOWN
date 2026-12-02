@@ -28,6 +28,7 @@ import {
   refreshGravityView,
 } from '../editor/gravityBridge';
 import {DocumentSync} from '../editor/documentSync';
+import {attachSplitScrollSync} from '../editor/syncScroll';
 import {fortisToolbar} from '../editor/toolbar';
 import {renderMarkdown} from '../markdown/pipeline';
 import {resolveNavigation} from '../markdown/navigation';
@@ -160,28 +161,9 @@ export function EditorPane({tab, viewMode, jiraBase, theme, active, toolbarVisib
 
   useEffect(() => {
     const root = rootRef.current;
-    if (!root || !syncScroll || viewMode !== 'split') return;
-    const source = root.querySelector<HTMLElement>('.cm-scroller');
-    const preview = root.querySelector<HTMLElement>('.fortis-preview');
-    if (!source || !preview) return;
-    let locked = false;
-    const mirror = (from: HTMLElement, to: HTMLElement) => {
-      if (locked || scrollLock.current) return;
-      locked = true;
-      const fromRange = Math.max(1, from.scrollHeight - from.clientHeight);
-      const toRange = Math.max(0, to.scrollHeight - to.clientHeight);
-      to.scrollTop = (from.scrollTop / fromRange) * toRange;
-      requestAnimationFrame(() => {locked = false;});
-    };
-    const sourceScroll = () => mirror(source, preview);
-    const previewScroll = () => mirror(preview, source);
-    source.addEventListener('scroll', sourceScroll, {passive: true});
-    preview.addEventListener('scroll', previewScroll, {passive: true});
-    return () => {
-      source.removeEventListener('scroll', sourceScroll);
-      preview.removeEventListener('scroll', previewScroll);
-    };
-  }, [editor, syncScroll, viewMode]);
+    if (!root || !active || !syncScroll || viewMode !== 'split') return;
+    return attachSplitScrollSync(root, () => scrollLock.current);
+  }, [active, editor, syncScroll, viewMode]);
 
   useEffect(() => {
     const view = getGravityProseMirrorView(editor);

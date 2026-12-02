@@ -81,4 +81,18 @@ describe('portable markdown pipeline', () => {
     expect(clean).toContain('color:rgb(0,51,102)');
     expect(clean).not.toMatch(/url\(|expression|https:\/\/bad/iu);
   });
+
+  it('preserves safe inline formatting in preview and export without allowing active HTML', async () => {
+    const markdown = '## Request <font color="red">/api/v1/strategies/compare/batch</font>\n\nText <span style="color:blue;position:fixed;background:url(https://bad)" onclick="bad()">blue</span>\n';
+    for (const html of [renderMarkdown(markdown).html, await buildExportHtml(markdown, 'HTML')]) {
+      expect(html).toContain('<font color="red">');
+      expect(html).toContain('style="color: blue;');
+      expect(html).not.toMatch(/onclick|position:fixed|https:\/\/bad/iu);
+    }
+  });
+
+  it('retains generated math layout styles while sanitizing user inline HTML', () => {
+    const dom = new DOMParser().parseFromString(renderMarkdown('$\\frac{a}{b}$').html, 'text/html');
+    expect(Array.from(dom.querySelectorAll<HTMLElement>('.katex span[style]')).some((span) => span.style.height || span.style.top)).toBe(true);
+  });
 });
